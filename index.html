@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>CS2 Mix Balanceador (TESTE)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<h1>CS2 Mix Balanceador</h1>
+
+<div class="desc">
+Teste com balanceamento inteligente
+</div>
+
+<div class="desc" id="modeNotice" style="display:none;"></div>
+
+
+<textarea style="width: 300px; height: 50px;" id="input" placeholder="Cole os IDs dos jogadores, um por linha"></textarea>
+<br>
+<button onclick="buscarLevels()">Buscar Levels dos IDs</button>
+<button onclick="atualizarLevelsSalvos()">Atualizar levels salvos</button>
+<div id="playersResult" style="margin:10px 0;"></div>
+<div style="margin:20px 0;">
+  <div id="salvosBox"></div>
+</div>
+<div id="onlineBox" style="margin:20px 0;"></div>
+<button onclick="gerarTimes()">Gerar Times</button>
+
+<div class="loading" id="loading">Balanceando times da melhor forma possivel...</div>
+
+<div class="container" id="container">
+  <div class="team">
+    <h2>Time 1</h2>
+    <div id="team1"></div>
+    <div id="sum1"></div>
+  </div>
+
+  <div class="team">
+    <h2>Time 2</h2>
+    <div id="team2"></div>
+    <div id="sum2"></div>
+  </div>
+</div>
+
+<div class="maps">
+  <h2>Mapas (MD3)</h2>
+  <div id="mapMsg" class="msg">Aguardando times...</div>
+  <div id="maps"></div>
+
+  <div class="buttons">
+    <button onclick="confirmarMapa()">Confirmar escolha</button>
+    <button onclick="sortearMapa()">Sortear 3o mapa</button>
+  </div>
+
+  <div id="mapResult" class="resultMaps"></div>
+</div>
+
+<script>
+const mapas = ["Mirage", "Dust2", "Inferno", "Nuke", "Anubis", "Ancient", "Overpass"];
+const STATIC_MODE = window.location.hostname.endsWith("github.io");
+const STORAGE_KEY = "gc-mix-jogadores";
+const DEFAULT_PLAYERS_URL = "jogadores.json";
+
+let pick1 = null;
+let pick2 = null;
+let tempPick = null;
+let turno = 1;
+
+function atualizarModoUI() {
+  const notice = document.getElementById("modeNotice");
+  const input = document.getElementById("input");
+  const buscarBtn = document.querySelector("button[onclick='buscarLevels()']");
+  const atualizarBtn = document.querySelector("button[onclick='atualizarLevelsSalvos()']");
+
+  if (!STATIC_MODE) return;
+
+  notice.style.display = "block";
+  notice.textContent = "Modo GitHub Pages: use uma linha por jogador no formato Nome 15. A busca automatica por ID so funciona no servidor local.";
+  input.placeholder = "Ex.: Fallen 20";
+  buscarBtn.textContent = "Adicionar jogadores digitados";
+  atualizarBtn.style.display = "none";
+}
+
+function lerStorageJogadores() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+  } catch (e) {
+    return [];
+  }
+}
+
+function salvarStorageJogadores(jogadores) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(jogadores));
+}
+
+async function garantirBancoInicial() {
+  if (!STATIC_MODE) return;
+  const salvos = lerStorageJogadores();
+  if (salvos.length > 0) return;
+
+  try {
+    const res = await fetch(DEFAULT_PLAYERS_URL);
+    const data = await res.json();
+    salvarStorageJogadores(data);
+  } catch (e) {
+    salvarStorageJogadores([]);
+  }
+}
+
+function criarMapas() {
+  const div = document.getElementById("maps");
+  div.innerHTML = "";
+
+  mapas.forEach(m => {
+    const el = document.createElement("div");
+    el.className = "map";
+    el.textContent = m;
+    el.onclick = () => clicarMapa(el, m);
+    div.appendChild(el);
+  });
+}
+
+function clicarMapa(el, mapa) {
+  if (turno > 2) return;
+  if (mapa === pick1 || mapa === pick2) return;
+
+  if (tempPick === mapa) {
+    tempPick = null;
+    el.classList.remove("preview1", "preview2");
+    return;
+  }
+
+  limparPreview();
+
+  tempPick = mapa;
+  el.classList.add(turno === 1 ? "preview1" : "preview2");
+}
+
+function limparPreview() {
+  document.querySelectorAll(".map").forEach(m => {
+    m.classList.remove("preview1", "preview2");
+  });
+}
+
+function confirmarMapa() {
+  if (!tempPick) return alert("Selecione um mapa");
+
+  document.querySelectorAll(".map").forEach(el => {
+    if (el.textContent === tempPick) {
+      el.classList.remove("preview1", "preview2");
+
+      if (turno === 1) {
+        el.classList.add("selected1");
+        pick1 = tempPick;
+        turno = 2;
+        document.getElementById("mapMsg").textContent = "Time 2 escolhe o mapa";
+      } else {
+        el.classList.add("selected2");
+        pick2 = tempPick;
+        turno = 3;
+        document.getElementById("mapMsg").textContent = "Agora sorteie o terceiro mapa";
+      }
+    }
+  });
+
+  tempPick = null;
+}
+
+function sortearMapa() {
+  if (!pick1 || !pick2) return alert("Escolha 2 mapas primeiro");
+
+  const restantes = mapas.filter(m => m !== pick1 && m !== pick2);
+  const random = restantes[Math.floor(Math.random() * restantes.length)];
+
+  document.getElementById("mapResult").textContent =
+    `${pick1}  •  ${pick2}  •  ${random}`;
+}
+
+function extrairPlayer(linha) {
+  linha = linha.trim().toLowerCase();
+  if (!linha) return null;
+
+  linha = linha.replace(/lv\.?|level/g, "");
+  linha = linha.replace(/(\d)\s+(\d)/g, "$1$2");
+
+  const num = linha.match(/(\d{1,2})$/);
+  if (!num) return null;
+
+  return {
+    name: linha.replace(num[1], "").trim(),
+    level: parseInt(num[1], 10)
+  };
+}
+
+let players = [];
+
+async function buscarLevels() {
+  if (STATIC_MODE) {
+    return adicionarJogadoresManualmente();
+  }
+
+  const ids = document.getElementById("input").value.split("\n").map(x => x.trim()).filter(Boolean);
+  if (ids.length === 0) return alert("Insira pelo menos 1 ID de jogador por linha");
+  document.getElementById("playersResult").textContent = "Buscando levels...";
+
+  try {
+    const res = await fetch("http://localhost:3000/players", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids })
+    });
+    const data = await res.json();
+    players = data.filter(p => p.level).map(p => ({ name: p.name, level: Number(p.level), avatar: p.avatar }));
+    document.getElementById("playersResult").innerHTML = data.map(p =>
+      p.level && p.name
+        ? `<span class='level-badge level-${p.level}'>${p.level}</span> <img src='${p.avatar || ""}' class='avatar-img' style='width:28px;height:28px;border-radius:50%;vertical-align:middle;margin-right:6px;'> <b>${p.name}</b> <button onclick='salvarJogador(${JSON.stringify(p.id)})'>Salvar</button>`
+        : `<span style='color:red'>${p.id}: Nao encontrado</span>`
+    ).join("<br>");
+  } catch (e) {
+    document.getElementById("playersResult").textContent = "Erro ao buscar levels.";
+  }
+}
+
+function adicionarJogadoresManualmente() {
+  const linhas = document.getElementById("input").value.split("\n").map(x => x.trim()).filter(Boolean);
+  if (linhas.length === 0) return alert("Digite pelo menos um jogador por linha");
+
+  const novos = [];
+  const invalidos = [];
+  let banco = lerStorageJogadores();
+
+  linhas.forEach((linha, index) => {
+    const player = extrairPlayer(linha);
+    if (!player) {
+      invalidos.push(`Linha ${index + 1}: ${linha}`);
+      return;
+    }
+
+    const existente = banco.find(j => j.name.toLowerCase() === player.name.toLowerCase());
+    if (existente) {
+      existente.level = String(player.level);
+      novos.push({ ...existente, atualizado: true });
+      return;
+    }
+
+    banco.push({
+      id: `manual-${Date.now()}-${index}`,
+      name: player.name,
+      level: String(player.level),
+      avatar: null
+    });
+    novos.push(player);
+  });
+
+  salvarStorageJogadores(banco);
+  listarJogadoresSalvos();
+  document.getElementById("playersResult").innerHTML = [
+    novos.length ? `${novos.length} jogador(es) adicionados/atualizados.` : "",
+    invalidos.length ? `<span style='color:red'>Nao foi possivel ler: ${invalidos.join(" | ")}</span>` : ""
+  ].filter(Boolean).join("<br>");
+}
+
+async function salvarJogador(id) {
+  if (STATIC_MODE) {
+    return alert("No GitHub Pages, adicione jogadores digitando Nome + level no campo acima.");
+  }
+
+  try {
+    const res = await fetch("http://localhost:3000/add-player", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id })
+    });
+    const data = await res.json();
+    if (data.error) {
+      alert("Erro ao salvar: " + data.error);
+    } else {
+      alert("Jogador salvo!");
+      listarJogadoresSalvos();
+    }
+  } catch (e) {
+    alert("Erro ao salvar jogador.");
+  }
+}
+
+let jogadoresSalvos = [];
+let jogadoresOnline = [];
+
+async function listarJogadoresSalvos() {
+  try {
+    const data = STATIC_MODE ? lerStorageJogadores() : await fetch("http://localhost:3000/players-db").then(res => res.json());
+    const idsOnline = new Set(jogadoresOnline.map(j => String(j.id)));
+    jogadoresSalvos = data;
+    jogadoresOnline = jogadoresSalvos.filter(j => idsOnline.has(String(j.id)));
+    renderJogadoresSalvos();
+    renderJogadoresOnline();
+  } catch (e) {
+    document.getElementById("salvosBox").textContent = "Erro ao carregar jogadores salvos.";
+  }
+}
+
+async function atualizarLevelsSalvos() {
+  if (STATIC_MODE) {
+    document.getElementById("playersResult").textContent = "No GitHub Pages, os levels sao editados manualmente adicionando o jogador novamente.";
+    return;
+  }
+
+  document.getElementById("playersResult").textContent = "Atualizando levels dos jogadores salvos...";
+
+  try {
+    const res = await fetch("http://localhost:3000/refresh-players", {
+      method: "POST"
+    });
+    const data = await res.json();
+
+    if (!res.ok || data.error) {
+      throw new Error(data.error || "Erro ao atualizar jogadores");
+    }
+
+    document.getElementById("playersResult").textContent =
+      `Levels atualizados com sucesso: ${data.total} jogador(es).`;
+    await listarJogadoresSalvos();
+  } catch (e) {
+    document.getElementById("playersResult").textContent = "Erro ao atualizar levels dos jogadores salvos.";
+  }
+}
+
+function criarCardJogador(jogador, estaDisponivel) {
+  const acaoPrincipal = estaDisponivel
+    ? `<button class='add-btn' onclick='adicionarOnline(${JSON.stringify(jogador.id)})'>Adicionar ao grupo</button>`
+    : `<button class='add-btn remove-online-btn' onclick='removerOnline(${JSON.stringify(jogador.id)})'>Remover do grupo</button>`;
+
+  return `<div class='player-card'>
+    <button class='remove-btn' title='Remover' onclick='removerJogador(${JSON.stringify(jogador.id)})'>&times;</button>
+    <img src='${jogador.avatar || ""}' class='avatar-img'>
+    <span class='level-badge level-${jogador.level}'>${jogador.level}</span>
+    <div class='player-nick'>${jogador.name}</div>
+    <div class='history-box'>${(jogador.history || []).map(r => r === "V" ? `<span class='hist-v'>V</span>` : r === "D" ? `<span class='hist-d'>D</span>` : `<span class='hist-u'>?</span>`).join(" ")}</div>
+    ${acaoPrincipal}
+  </div>`;
+}
+
+function renderJogadoresSalvos() {
+  const ordenados = [...jogadoresSalvos]
+    .filter(j => !jogadoresOnline.some(online => online.id === j.id))
+    .sort((a, b) => Number(b.level) - Number(a.level));
+
+  document.getElementById("salvosBox").innerHTML =
+    `<div class='cards-list'>${ordenados.map(j => criarCardJogador(j, true)).join("")}</div>`;
+}
+
+function renderJogadoresOnline() {
+  const onlineOrdenados = [...jogadoresOnline]
+    .sort((a, b) => Number(b.level) - Number(a.level));
+
+  document.getElementById("onlineBox").innerHTML =
+    `<b>Jogadores online para jogar:</b><div class='cards-list'>${onlineOrdenados.map(j => criarCardJogador(j, false)).join("")}</div>`;
+}
+
+function adicionarOnline(id) {
+  const jogador = jogadoresSalvos.find(j => String(j.id) === String(id));
+  if (!jogador) return;
+  if (jogadoresOnline.find(j => String(j.id) === String(id))) return;
+
+  jogadoresOnline.push(jogador);
+  renderJogadoresSalvos();
+  renderJogadoresOnline();
+}
+
+function removerOnline(id) {
+  jogadoresOnline = jogadoresOnline.filter(j => String(j.id) !== String(id));
+  renderJogadoresSalvos();
+  renderJogadoresOnline();
+}
+
+async function removerJogador(id) {
+  if (!confirm("Remover jogador?")) return;
+  try {
+    if (STATIC_MODE) {
+      const banco = lerStorageJogadores().filter(j => String(j.id) !== String(id));
+      salvarStorageJogadores(banco);
+    } else {
+      await fetch(`http://localhost:3000/remove-player/${id}`, { method: "DELETE" });
+    }
+    jogadoresOnline = jogadoresOnline.filter(j => String(j.id) !== String(id));
+    listarJogadoresSalvos();
+  } catch (e) {
+    alert("Erro ao remover jogador.");
+  }
+}
+
+window.onload = async () => {
+  atualizarModoUI();
+  await garantirBancoInicial();
+  listarJogadoresSalvos();
+};
+
+async function gerarTimes() {
+  players = jogadoresOnline.filter(p => p.level && p.name).map(p => ({
+    name: p.name,
+    level: Number(p.level),
+    avatar: p.avatar
+  }));
+
+  if (players.length !== 10) return alert("Precisa de 10 jogadores online validos (com level)");
+
+  document.getElementById("loading").style.display = "block";
+  document.getElementById("container").style.display = "none";
+
+  setTimeout(() => {
+    let melhorT1 = [];
+    let melhorT2 = [];
+    let menorDiff = Infinity;
+
+    for (let i = 0; i < 1000; i++) {
+      const shuffled = [...players].sort(() => Math.random() - 0.5);
+
+      const t1 = shuffled.slice(0, 5);
+      const t2 = shuffled.slice(5, 10);
+
+      const s1 = t1.reduce((a, p) => a + p.level, 0);
+      const s2 = t2.reduce((a, p) => a + p.level, 0);
+      const diff = Math.abs(s1 - s2);
+
+      if (diff < menorDiff) {
+        menorDiff = diff;
+        melhorT1 = t1;
+        melhorT2 = t2;
+      }
+    }
+
+    render("team1", "sum1", melhorT1);
+    render("team2", "sum2", melhorT2);
+
+    document.getElementById("loading").style.display = "none";
+    document.getElementById("container").style.display = "flex";
+    document.getElementById("mapMsg").textContent = "Time 1 escolhe o mapa";
+  }, 1500);
+}
+
+function render(id, sumId, team) {
+  const div = document.getElementById(id);
+  const sum = document.getElementById(sumId);
+  const teamOrdenado = [...team].sort((a, b) => Number(b.level) - Number(a.level));
+
+  div.innerHTML = "";
+  let total = 0;
+
+  teamOrdenado.forEach(p => {
+    total += p.level;
+    const el = document.createElement("div");
+    el.className = "player";
+    el.innerHTML = `<span class='level-badge level-${p.level}'>${p.level}</span> <img src='${p.avatar || ""}' class='avatar-img' style='width:28px;height:28px;border-radius:50%;vertical-align:middle;margin-right:6px;'> <b>${p.name}</b>`;
+    div.appendChild(el);
+  });
+
+  sum.textContent = "Total: " + total;
+}
+
+criarMapas();
+</script>
+
+</body>
+</html>
